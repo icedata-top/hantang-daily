@@ -42,7 +42,7 @@
 所谓优先度，就是记录的时间间隔（周期），优先度为 $p$ 的视频，将会每 $p$ 分钟记录一条数据。
 故而优先度 1 是最高优先度。优先度由 PostgreSQL 的 `video_collection_state.priority` 给出。
 
-优先度 `1..720` 表示分钟任务每隔多少分钟采集一次，`0` 表示仅每日任务采集，`-2` 表示仅每周日的每日任务采集。
+优先度 `1..720` 表示分钟任务每隔多少分钟采集一次，`0` 表示仅每日任务采集，`-2` 表示每周采集一次：按 aid 除以 7 的余数分组，周日采余 0 的一组，周一采余 1 的一组，依此类推。
 
 ### 优先度变更
 
@@ -189,7 +189,7 @@ postgres.port=5432
 postgres.database=hantang
 postgres.user=${your user account}
 postgres.password=${your user password}
-# optional, when video_collection_state is not on the default search_path
+# set this when the tables are not on the default search_path of the user
 postgres.schema=hantang_dynamic
 ```
 

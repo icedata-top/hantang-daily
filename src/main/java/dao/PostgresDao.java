@@ -30,7 +30,6 @@ public class PostgresDao {
     private static final String VIDEO_DAILY_TABLE;
     private static final String VIDEO_MINUTE_TABLE;
     private static final String DISCOVERED_USERS_TABLE;
-    private static final int QUERY_SIZE = 10000;
     private static final int INSERT_SIZE = 4000;
     private static final Logger logger = LogManager.getLogger(PostgresDao.class);
 
@@ -139,53 +138,34 @@ public class PostgresDao {
 
     /**
      * 获取每日动态采集的视频AV号列表。
+     * <p>
+     * priority 为 -2 的视频按 aid 除以 7 的余数分成 7 组，每天采集一组，每周轮完一遍。
+     * <p>
+     * 一次查询取回整个名单：priority 会在采集服务运行时变化，分页查询会重复或漏掉视频。
      *
+     * @param weeklyGroup 当天要采集的分组，取值 0..6
      * @return 每日动态采集的视频AV号列表
      */
-    public List<Long> getDailyCollectionVideoIdList(boolean includeSundayOnly) throws SQLException {
-        List<Long> videoIdList = new ArrayList<>();
-        int count = getDailyCollectionVideoCount(includeSundayOnly);
-        int pageCount = (count + QUERY_SIZE - 1) / QUERY_SIZE;
+    public List<Long> getDailyCollectionVideoIdList(int weeklyGroup) throws SQLException {
         String sql = "SELECT aid FROM " + COLLECTION_STATE_TABLE + " " +
-                "WHERE (priority BETWEEN 1 AND 720 OR priority = 0 OR (? AND priority = -2)) " +
+                "WHERE (priority BETWEEN 1 AND 720 OR priority = 0 OR (priority = -2 AND MOD(aid, 7) = ?)) " +
                 "ORDER BY CASE " +
                 "WHEN priority BETWEEN 1 AND 720 THEN 0 " +
                 "WHEN priority = 0 THEN 1 " +
                 "WHEN priority = -2 THEN 2 " +
-                "ELSE 3 END, priority, aid " +
-                "LIMIT ? OFFSET ?;";
+                "ELSE 3 END, priority, aid;";
 
-        for (int pageIndex = 0; pageIndex < pageCount; pageIndex++) {
-            int offset = pageIndex * QUERY_SIZE;
-
-            try (PreparedStatement preparedStatement = connection.prepareStatement(sql)) {
-                preparedStatement.setBoolean(1, includeSundayOnly);
-                preparedStatement.setInt(2, QUERY_SIZE);
-                preparedStatement.setInt(3, offset);
-
-                try (ResultSet resultSet = preparedStatement.executeQuery()) {
-                    while (resultSet.next()) {
-                        videoIdList.add(resultSet.getLong("aid"));
-                    }
-                }
-            }
-        }
-        return videoIdList;
-    }
-
-    private int getDailyCollectionVideoCount(boolean includeSundayOnly) throws SQLException {
-        String sql = "SELECT COUNT(*) AS count FROM " + COLLECTION_STATE_TABLE + " " +
-                "WHERE (priority BETWEEN 1 AND 720 OR priority = 0 OR (? AND priority = -2));";
         try (PreparedStatement preparedStatement = connection.prepareStatement(sql)) {
-            preparedStatement.setBoolean(1, includeSundayOnly);
+            preparedStatement.setInt(1, weeklyGroup);
 
             try (ResultSet resultSet = preparedStatement.executeQuery()) {
-                int count = 0;
-                if (resultSet.next()) {
-                    count = resultSet.getInt("count");
+                List<Long> videoIdList = new ArrayList<>();
+                while (resultSet.next()) {
+                    videoIdList.add(resultSet.getLong("aid"));
                 }
-                logger.info("Successfully query count of rows from video_collection_state for daily collection. count: {}", count);
-                return count;
+                logger.info("Successfully query videos for daily collection. weeklyGroup: {}, count: {}",
+                        weeklyGroup, videoIdList.size());
+                return videoIdList;
             }
         }
     }

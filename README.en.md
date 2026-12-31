@@ -24,7 +24,7 @@ Traverse all videos (estimated to be around 300,000 in total), using multithread
 
 This data is dynamic, including metrics such as views `view`, favorites `favorite`, etc., which are mostly of integer type. A large amount of data is written to the table daily.
 
-The collection list and minute collection cadence are read from PostgreSQL `video_collection_state`. Priority `1..720` means minute collection should run every N minutes, `0` means daily collection only, and `-2` means Sunday-only daily collection.
+The collection list and minute collection cadence are read from PostgreSQL `video_collection_state`. Priority `1..720` means minute collection should run every N minutes, `0` means daily collection only, and `-2` means daily collection once a week: videos are split into 7 groups by `aid % 7`, group 0 on Sunday, 1 on Monday, and so on.
 
 ## Bilibili API
 
@@ -140,7 +140,7 @@ postgres.port=5432
 postgres.database=hantang
 postgres.user=${your user account}
 postgres.password=${your user password}
-# optional, when tables are not on the default search_path
+# set this when the tables are not on the default search_path of the user
 postgres.schema=hantang_dynamic
 ```
 

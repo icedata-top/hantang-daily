@@ -8,7 +8,6 @@ import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
 import java.sql.SQLException;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -66,7 +65,7 @@ public class Main {
         try {
             PostgresDao postgresDao = new PostgresDao();
             // (3) 取出视频列表
-            List<Long> allVideoIdList = postgresDao.getDailyCollectionVideoIdList(shouldIncludeSundayOnlyDailyCollection());
+            List<Long> allVideoIdList = postgresDao.getDailyCollectionVideoIdList(todayWeeklyGroup());
 
             // (4) 全量获取动态数据
             TodayDynamicDataJob todayDynamicDataJob = new TodayDynamicDataJob(allVideoIdList);
@@ -99,7 +98,7 @@ public class Main {
             postgresDao.insertStatic(videoStaticDOList);
 
             // (3) 取出视频列表
-            List<Long> allVideoIdList = postgresDao.getDailyCollectionVideoIdList(shouldIncludeSundayOnlyDailyCollection());
+            List<Long> allVideoIdList = postgresDao.getDailyCollectionVideoIdList(todayWeeklyGroup());
 
             // (4) 全量获取动态数据
             TodayDynamicDataJob todayDynamicDataJob = new TodayDynamicDataJob(allVideoIdList);
@@ -121,7 +120,10 @@ public class Main {
         }
     }
 
-    private static boolean shouldIncludeSundayOnlyDailyCollection() {
-        return LocalDate.now().getDayOfWeek() == DayOfWeek.SUNDAY;
+    /**
+     * 当天轮到的每周采集分组（aid 除以 7 的余数）：周日 0，周一 1，……，周六 6。
+     */
+    private static int todayWeeklyGroup() {
+        return LocalDate.now().getDayOfWeek().getValue() % 7;
     }
 }
