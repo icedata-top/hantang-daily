@@ -69,7 +69,8 @@ public class Main {
 
             // (4) 全量获取动态数据
             TodayDynamicDataJob todayDynamicDataJob = new TodayDynamicDataJob(allVideoIdList);
-            int failedInsertCount = todayDynamicDataJob.getDataAndInsert(postgresDao);
+            todayDynamicDataJob.startFetch();
+            int failedInsertCount = todayDynamicDataJob.insertFetched(postgresDao);
 
             // (6) 分区信息
             postgresDao.insertUserDim(todayDynamicDataJob.getUserDOList());
@@ -93,16 +94,23 @@ public class Main {
             todayStaticDataJob.getData();
             List<VideoStaticDO> videoStaticDOList = todayStaticDataJob.getAllVideoStaticDOList();
 
-            // (2) 视频静态信息落库
+            // (2) 取出视频列表
             PostgresDao postgresDao = new PostgresDao();
-            postgresDao.insertStatic(videoStaticDOList);
-
-            // (3) 取出视频列表
             List<Long> allVideoIdList = postgresDao.getDailyCollectionVideoIdList(todayWeeklyGroup());
 
-            // (4) 全量获取动态数据
+            // (3) 开始爬取动态数据，爬取在后台进行
             TodayDynamicDataJob todayDynamicDataJob = new TodayDynamicDataJob(allVideoIdList);
-            int failedInsertCount = todayDynamicDataJob.getDataAndInsert(postgresDao);
+            todayDynamicDataJob.startFetch();
+
+            // (4) 爬取的同时写入静态信息；写入失败不影响动态数据落库
+            try {
+                postgresDao.insertStatic(videoStaticDOList);
+            } catch (SQLException e) {
+                logger.error("Error occurred while inserting video static.", e);
+            }
+
+            // (5) 写入动态数据
+            int failedInsertCount = todayDynamicDataJob.insertFetched(postgresDao);
 
             // (6) 插入用户和分区信息
             postgresDao.insertUserDim(todayDynamicDataJob.getUserDOList());

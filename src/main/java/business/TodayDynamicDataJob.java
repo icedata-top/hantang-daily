@@ -28,6 +28,8 @@ import java.util.concurrent.Future;
 public class TodayDynamicDataJob {
     private final List<Long> allVideoIdList;
     private final List<VideoDynamicDO> allVideoDynamicDOList;
+    private CompletionService<List<VideoDynamicDO>> completionService;
+    private int submittedCount;
     private static final int GROUP_SIZE;
     private static final int EXECUTORS_SIZE_OFFICIAL;
     private static final int EXECUTORS_SIZE_PROXY;
@@ -137,59 +139,65 @@ public class TodayDynamicDataJob {
     }
 
     /**
-     * 并发地调用API获取结果，并在每个批次完成后立即写入每日动态表。
+     * 按列表顺序提交全部爬取任务后立即返回。爬取在线程池里进行，不访问数据库，结果先留在内存队列中，
+     * 由 {@link #insertFetched} 写库，所以写库慢不会拖慢爬取。
      */
-    public int getDataAndInsert(PostgresDao postgresDao) throws IOException {
+    public void startFetch() throws IOException {
         BilibiliApi bilibiliApi = new BilibiliApi();
         // 这个任务的线程池不能在运行中扩容，使用两种配置中的较大值。
         int executorsSize = Math.max(EXECUTORS_SIZE_PROXY, EXECUTORS_SIZE_OFFICIAL);
         ExecutorService executorService = Executors.newFixedThreadPool(executorsSize);
-        CompletionService<List<VideoDynamicDO>> completionService = new ExecutorCompletionService<>(executorService);
+        completionService = new ExecutorCompletionService<>(executorService);
         int groupCount = (allVideoIdList.size() + GROUP_SIZE - 1) / GROUP_SIZE;
-        int submittedCount = 0;
+
+        // 分组并发发起请求
+        for (int groupIndex = 0; groupIndex < groupCount; groupIndex++) {
+            int start = groupIndex * GROUP_SIZE;
+            int end = Math.min(start + GROUP_SIZE, allVideoIdList.size());
+            List<Long> sublist = allVideoIdList.subList(start, end);
+            logger.debug("Start process for getting dynamic data from {} to {}", start, end);
+            completionService.submit(() -> bilibiliApi.getVideoInfo(sublist));
+            submittedCount++;
+        }
+        // 不再接收新任务；已提交的任务会继续执行完。
+        executorService.shutdown();
+    }
+
+    /**
+     * 按完成顺序收集 {@link #startFetch} 的结果，并分批写入每日动态表。
+     *
+     * @return 写入失败的批次数
+     */
+    public int insertFetched(PostgresDao postgresDao) {
         int failedInsertCount = 0;
         int insertBatchSize = PostgresDao.getInsertBatchSize();
         List<VideoDynamicDO> pendingInsertList = new ArrayList<>(insertBatchSize);
         String recordDate = new SimpleDateFormat("yyyy-MM-dd").format(new Date());
 
-        try {
-            // 分组并发发起请求
-            for (int groupIndex = 0; groupIndex < groupCount; groupIndex++) {
-                int start = groupIndex * GROUP_SIZE;
-                int end = Math.min(start + GROUP_SIZE, allVideoIdList.size());
-                List<Long> sublist = allVideoIdList.subList(start, end);
-                logger.debug("Start process for getting dynamic data from {} to {}", start, end);
-                completionService.submit(() -> bilibiliApi.getVideoInfo(sublist));
-                submittedCount++;
+        // 按完成顺序收集并写入结果，避免等待所有批次结束后再落库。
+        for (int completedCount = 0; completedCount < submittedCount; completedCount++) {
+            try {
+                List<VideoDynamicDO> videoDynamicDOList = completionService.take().get();
+                allVideoDynamicDOList.addAll(videoDynamicDOList);
+                pendingInsertList.addAll(videoDynamicDOList);
+                failedInsertCount += flushReadyDailyDynamicBatches(
+                        postgresDao,
+                        pendingInsertList,
+                        recordDate,
+                        insertBatchSize
+                );
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                logger.error("Interrupted while fetching video dynamic data.", e);
+                break;
+            } catch (ExecutionException e) {
+                logger.error("Error occurred while fetching video info.", e);
             }
-
-            // 按完成顺序收集并写入结果，避免等待所有批次结束后再落库。
-            for (int completedCount = 0; completedCount < submittedCount; completedCount++) {
-                try {
-                    List<VideoDynamicDO> videoDynamicDOList = completionService.take().get();
-                    allVideoDynamicDOList.addAll(videoDynamicDOList);
-                    pendingInsertList.addAll(videoDynamicDOList);
-                    failedInsertCount += flushReadyDailyDynamicBatches(
-                            postgresDao,
-                            pendingInsertList,
-                            recordDate,
-                            insertBatchSize
-                    );
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    logger.error("Interrupted while fetching video dynamic data.", e);
-                    break;
-                } catch (ExecutionException e) {
-                    logger.error("Error occurred while fetching video info.", e);
-                }
-            }
-            failedInsertCount += flushDailyDynamicBatch(postgresDao, pendingInsertList, recordDate);
-
-            logger.info("Successfully finish all processes for getting and inserting dynamic data. Count of processes: {}", submittedCount);
-            return failedInsertCount;
-        } finally {
-            executorService.shutdown();
         }
+        failedInsertCount += flushDailyDynamicBatch(postgresDao, pendingInsertList, recordDate);
+
+        logger.info("Successfully finish all processes for getting and inserting dynamic data. Count of processes: {}", submittedCount);
+        return failedInsertCount;
     }
 
     private int flushReadyDailyDynamicBatches(
