@@ -60,7 +60,16 @@ public class PostgresDao {
     public PostgresDao() throws SQLException, ClassNotFoundException {
         Class.forName("org.postgresql.Driver");
 
-        connection = DriverManager.getConnection(URL, USER, PASSWORD);
+        Properties connectionProperties = new Properties();
+        connectionProperties.setProperty("user", USER);
+        connectionProperties.setProperty("password", PASSWORD);
+        // 合并成多行 INSERT，使语句级触发器按批执行，而不是每行执行一次。
+        connectionProperties.setProperty("reWriteBatchedInserts", "true");
+        connection = DriverManager.getConnection(URL, connectionProperties);
+        if (!SCHEMA.isBlank()) {
+            // 表上的触发器函数按 search_path 查找其他表，只限定表名不够。
+            connection.setSchema(SCHEMA);
+        }
         logger.info("Successfully established connection to PostgreSQL via JDBC.");
     }
 
