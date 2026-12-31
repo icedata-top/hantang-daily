@@ -16,7 +16,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 public class PostgresDao {
@@ -321,7 +323,14 @@ public class PostgresDao {
         try (PreparedStatement preparedStatement = connection.prepareStatement(sql)) {
             int count = 0;
 
+            // 一条多行 INSERT 里同一 user_id 只能出现一次，否则 ON CONFLICT DO UPDATE 报错。
+            // UP 主在采集过程中改名或换头像时列表里会有两条，保留后一条。
+            Map<Long, UserDO> usersById = new LinkedHashMap<>();
             for (UserDO user : userDOList) {
+                usersById.put(user.mid(), user);
+            }
+
+            for (UserDO user : usersById.values()) {
                 preparedStatement.setLong(1, user.mid());
                 preparedStatement.setString(2, user.name());
                 preparedStatement.setString(3, user.face());
@@ -334,7 +343,7 @@ public class PostgresDao {
             }
 
             preparedStatement.executeBatch();
-            logger.info("Successfully insert into discovered_users. rows: {}", userDOList.size());
+            logger.info("Successfully insert into discovered_users. rows: {}", usersById.size());
         }
     }
 }
